@@ -211,6 +211,13 @@ Notion sync runs after a summary completes (`summary/service.rs` →
 `notion::export::schedule_auto_export`). Data flow, task-link server, tables,
 tests and limits are in [NOTION_SYNC.md](NOTION_SYNC.md).
 
+Onboarding (`onboarding.rs` `complete_onboarding`, `OnboardingContext.tsx`,
+`DownloadProgressStep.tsx`) keeps a summary provider other than `builtin-ai`
+that was chosen before setup and then skips the local summary model; when the
+Claude Code CLI is installed and signed in, the download step offers "Use
+Claude Code", which saves `claude-cli`/`sonnet` and cancels the local download.
+Building and installing from a checkout is `scripts/install-macos.sh`.
+
 On macOS, meeting detection uses CoreAudio's per-process input state
 (`meeting_detection.rs`, `macos_mic_holders`): an app counts only while it holds
 the microphone, browsers cover web calls, and a holder must persist across two

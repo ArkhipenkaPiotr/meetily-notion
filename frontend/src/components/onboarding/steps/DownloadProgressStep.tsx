@@ -79,6 +79,44 @@ export function DownloadProgressStep() {
       })
       .catch(() => undefined);
   }, []);
+
+  /** Claude Code is installed and signed in on this Mac: summaries can use the
+   *  subscription instead of downloading the local model. */
+  const [claudeCodeReady, setClaudeCodeReady] = useState(false);
+  const [switchingToClaude, setSwitchingToClaude] = useState(false);
+
+  useEffect(() => {
+    invoke<{ installed: boolean; auth?: { loggedIn?: boolean } | null }>('claude_cli_get_status', { path: null })
+      .then((status) => setClaudeCodeReady(!!status?.installed && !!status.auth?.loggedIn))
+      .catch(() => setClaudeCodeReady(false));
+  }, []);
+
+  const switchToClaudeCode = async () => {
+    setSwitchingToClaude(true);
+    try {
+      await invoke('api_save_model_config', {
+        provider: 'claude-cli',
+        model: 'sonnet',
+        whisperModel: 'large-v3',
+        apiKey: null,
+        ollamaEndpoint: null,
+        summaryMaxTokens: null,
+        claudeCliPath: null,
+      });
+      const modelName = selectedSummaryModel || recommendedSummaryModel;
+      if (modelName) {
+        // A local download may already be running; it is no longer needed.
+        await invoke('builtin_ai_cancel_download', { modelName }).catch(() => undefined);
+      }
+      setExternalSummary('Claude Code CLI (sonnet)');
+      setSummaryState((prev) => ({ ...prev, status: 'completed', progress: 100, error: undefined }));
+      toast.success('Summaries will use Claude Code', { description: 'Change the model any time in Settings → Summaries.' });
+    } catch (error) {
+      toast.error('Could not switch to Claude Code', { description: String(error) });
+    } finally {
+      setSwitchingToClaude(false);
+    }
+  };
   const parakeetDownloadStartedRef = useRef(false);
   const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
@@ -505,6 +543,16 @@ export function DownloadProgressStep() {
                 getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
                 'MiB'
               )}
+          {claudeCodeReady && !externalSummary && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-af-border bg-af-panel-2 p-4">
+              <p className="text-sm text-af-text-2">
+                Claude Code is signed in on this Mac. Use it for summaries instead of downloading the local model.
+              </p>
+              <Button variant="secondary" size="sm" loading={switchingToClaude} onClick={() => void switchToClaudeCode()}>
+                Use Claude Code
+              </Button>
+            </div>
+          )}
           <OptionalModelDownloads activeOnly />
         </div>
 

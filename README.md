@@ -9,7 +9,7 @@
 > - **Notion meeting sync.** After a summary is ready, the meeting is written under the right project's **Meeting notes** page in your Notion. Your own summary model (Claude Code CLI, Ollama, an API provider…) picks the project from the meeting's content and a short profile per project; unclear meetings go to an inbox page. Each action item gets an "add to tracker" link that creates a task due that day in the Notion database you choose. The transcript is a sub-page. Set it up in **Settings → Notion** with a personal access token. Details: [docs/NOTION_SYNC.md](docs/NOTION_SYNC.md).
 > - **Accurate call detection on macOS.** Meeting detection checks which apps actually hold the microphone (CoreAudio), so a Zoom or Slack running in the background never prompts, and browser calls (Google Meet and others) are detected. The approach follows [christian97dd/meetily](https://github.com/christian97dd/meetily); the post-call Notion workflow was inspired by [LeoRock-13/meetily](https://github.com/LeoRock-13/meetily).
 >
-> Build from source (below). Rust is pinned to 1.97.1 in `rust-toolchain.toml`: newer Cargo versions change build-script paths in a way `tauri-build` 2.6 does not handle.
+> This fork has no prebuilt downloads: build it from source with one command, see [Install on macOS from source](#install-on-macos-from-source). The downloads below are the upstream Meetily – Actually Free releases, without these features.
 
 ## Download
 
@@ -22,6 +22,48 @@
 On first launch, download a transcription model, select your microphone and computer-audio source, and check the input meters. For offline summaries, download a local summary model too. Windows setup may show **Unknown publisher**; the in-app updater has its own cryptographic signature. Checksums are on each release page.
 
 ![Demo meeting: a timestamped transcript with four speakers, action items with owners, and an editable summary](docs/images/v0.2.18/meeting-detail.png)
+
+## Install on macOS from source
+
+Needs a Mac with Apple Silicon (M1 or newer), macOS 14.2 or newer, and about 15 GB of free disk space for the build.
+
+**1. Tools** (one time):
+
+```sh
+xcode-select --install                     # Xcode Command Line Tools
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"   # Homebrew, if missing
+brew install node pnpm cmake
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     # Rust (rustup)
+```
+
+Rust is pinned to 1.97.1 in `rust-toolchain.toml`; the script installs that version itself (newer Cargo changes build-script paths in a way `tauri-build` 2.6 does not handle). For summaries with a Claude subscription, also install [Claude Code](https://claude.com/claude-code) and run `claude auth login`.
+
+**2. Build and install:**
+
+```sh
+git clone -b feature/notion-meeting-sync https://github.com/ArkhipenkaPiotr/meetily-notion.git
+cd meetily-notion
+./scripts/install-macos.sh --open
+```
+
+The script checks the tools, installs the frontend packages, builds the local-AI helper and the app, and copies **Meetily - Actually Free.app** to `/Applications` (set `MEETILY_INSTALL_DIR` to change that). The first build takes 10–20 minutes.
+
+**3. First launch:**
+
+1. Allow **Microphone** and **System Audio Recording** when macOS asks. If the audio test stays silent, play a video and press *Retest audio*; if it is still silent, enable Meetily in System Settings → Privacy & Security → Screen & System Audio Recording → *System Audio Recording Only*.
+2. On *Getting things ready* the speech model (~670 MB) downloads. If Claude Code is signed in, press **Use Claude Code** to skip the 2.6 GB local summary model; otherwise choose a summary model later in Settings → Summaries.
+3. **Settings → Notion**: create a token at [notion.so/developers/tokens](https://www.notion.so/developers/tokens), paste it, press *Connect*, then *Find projects* (pages that contain a "Meeting notes" page) and *Choose database* (your task tracker). For each project, press *Write from past notes* to build its profile and pick its project in the tracker.
+4. **Settings → Meeting detection**: turn it on to be asked to record when a call starts.
+
+**Moving to another Mac:** before the first launch there, copy `~/Library/Application Support/Meetily/notion_sync.json` and `meeting_detection.json` from the old Mac to the same folder; then only the token needs to be pasted. "Add to tracker" links work on the Mac that exported the meeting.
+
+**Update:** `git pull && ./scripts/install-macos.sh`
+
+**Troubleshooting**
+
+- *macOS asks for permissions again after an update*: local builds are signed ad hoc, so each rebuild looks like a new app to macOS. Allow again.
+- *`tauri-build` panics with "Operation not permitted"*: a newer Rust overrode the pin (for example `RUSTUP_TOOLCHAIN` is set). Unset it and rerun.
+- *"Add to tracker" opens an error page*: Meetily must be running; it serves those links on `127.0.0.1:47321` (port configurable in Settings → Notion).
 
 ## What you can do
 
