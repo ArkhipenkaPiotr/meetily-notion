@@ -92,7 +92,8 @@ async fn rest_round_trip_meeting_page_transcript_and_link_swap() {
             .await?
             .ok_or("no transcript page")?;
         let transcript_md = client.page_markdown(&transcript_id).await?;
-        let paragraphs = transcript_md.matches("**You**").count() + transcript_md.matches("**Speaker 1**").count();
+        println!("--- transcript markdown (first 600 chars) ---\n{}\n---", transcript_md.chars().take(600).collect::<String>());
+        let paragraphs = transcript_md.matches("Реплика номер").count();
         println!("transcript paragraphs stored: {paragraphs} (chunks: {})", markdown::render_transcript_chunks(&lines).len());
         if paragraphs < 600 {
             return Err(format!("transcript lost paragraphs: {paragraphs}"));
@@ -219,4 +220,87 @@ async fn classify_synthetic_meetings_with_real_profiles() {
             assert!(chosen.as_deref().unwrap_or_default().contains(expected.as_str()), "expected {expected}, got {chosen:?}");
         }
     }
+}
+
+/// The whole path inside the installed app: a synthetic meeting is written to
+/// the app's own database, exported with the app's real settings (projects,
+/// profiles, inbox) and summary model, and its task link is opened against the
+/// running app's loopback server, which reads the token from the Keychain.
+/// The meeting describes a personal errand so no project matches: the page
+/// goes to the inbox. Everything created is trashed or deleted afterwards.
+#[tokio::test]
+#[ignore = "Needs the installed app running, its database (MEETILY_APP_DB) and NOTION_TEST_TOKEN_FILE"]
+async fn full_pipeline_against_the_running_app() {
+    let Some(client) = client() else { panic!("set NOTION_TEST_TOKEN_FILE") };
+    let db_path = std::env::var("MEETILY_APP_DB").expect("set MEETILY_APP_DB");
+    // export_meeting reads the token like the app does; point it at the file.
+    std::env::set_var("MEETILY_NOTION_TOKEN_FILE", std::env::var("NOTION_TEST_TOKEN_FILE").unwrap());
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{db_path}"))
+        .await
+        .expect("open app database");
+
+    let meeting_id = format!("e2e-{}", uuid::Uuid::new_v4().simple());
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, 'E2E: ремонт ванной', ?, ?)")
+        .bind(&meeting_id).bind(&now).bind(&now).execute(&pool).await.expect("meeting");
+    for (i, (speaker, text)) in [
+        ("You", "Мастер сказал, что плитку привезут в субботу."),
+        ("Speaker 1", "Тогда до пятницы нужно выбрать смеситель и купить затирку."),
+    ].iter().enumerate() {
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, speaker, audio_start_time, audio_end_time) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(format!("{meeting_id}-{i}")).bind(&meeting_id).bind(text).bind(&now).bind(speaker)
+            .bind(i as f64 * 30.0).bind(i as f64 * 30.0 + 25.0)
+            .execute(&pool).await.expect("transcript");
+    }
+    let summary = serde_json::json!({ "markdown": "## Обзор\nОбсудили ремонт ванной: плитку привезут в субботу.\n\n## Задачи\n- [ ] Выбрать смеситель до пятницы\n- [ ] Купить затирку" });
+    sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES (?, 'completed', ?, ?, ?)")
+        .bind(&meeting_id).bind(&now).bind(&now).bind(summary.to_string())
+        .execute(&pool).await.expect("summary");
+
+    let mut created_task: Option<String> = None;
+    let mut page: Option<String> = None;
+    let result = async {
+        let outcome = super::export::export_meeting(&pool, &meeting_id, super::export::Target::Auto).await?;
+        println!("export: {} source={} project={:?} reason={:?}", outcome.page_url, outcome.project_source, outcome.project_name, outcome.reason);
+        let record = super::store::export_record(&pool, &meeting_id).await?.ok_or("no export record")?;
+        page = Some(record.page_id.clone());
+        if outcome.project_source != "inbox" {
+            return Err(format!("a personal errand should go to the inbox, went to {:?}", outcome.project_name));
+        }
+        let links = super::store::task_links(&pool, &meeting_id).await?;
+        println!("task links: {}", links.len());
+        let link = links.first().ok_or("no task links")?;
+        let url = super::export::task_link_url(&super::settings::load(), &link.id);
+        let response = reqwest::get(&url).await.map_err(|e| format!("app server: {e}"))?;
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        println!("task link → {status}");
+        if !status.is_success() {
+            return Err(format!("app server answered {status}: {body}"));
+        }
+        let updated = super::store::task_link(&pool, &link.id).await?.ok_or("link vanished")?;
+        created_task = updated.task_page_id.clone();
+        println!("task created by the app: {:?}", updated.task_url);
+        let markdown = client.page_markdown(&record.page_id).await?;
+        println!("--- exported page ---\n{markdown}\n---");
+        if !markdown.contains("В трекере") {
+            return Err("the meeting page does not show the done marker".into());
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+
+    if let Some(task) = &created_task {
+        let _ = client.trash_page(task).await;
+    }
+    if let Some(page) = &page {
+        let _ = client.trash_page(page).await;
+    }
+    for table in ["notion_task_links", "notion_exports", "summary_processes", "transcripts"] {
+        let _ = sqlx::query(&format!("DELETE FROM {table} WHERE meeting_id = ?")).bind(&meeting_id).execute(&pool).await;
+    }
+    let _ = sqlx::query("DELETE FROM meetings WHERE id = ?").bind(&meeting_id).execute(&pool).await;
+    result.expect("full pipeline");
 }

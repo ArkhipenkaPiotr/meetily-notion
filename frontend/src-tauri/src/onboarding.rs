@@ -180,8 +180,16 @@ pub async fn complete_onboarding<R: Runtime>(
     // Step 1: Save model configuration to SQLite database FIRST
     let pool = state.db_manager.pool();
 
-    // Onboarding always uses builtin-ai (local LLM)
-    if let Err(e) = SettingsRepository::save_model_config(
+    // Onboarding uses builtin-ai (local LLM) unless a different summary
+    // provider was already chosen (for example Claude Code CLI set up before
+    // first launch); an explicit choice is never replaced.
+    let configured = SettingsRepository::get_model_config(pool).await.ok().flatten();
+    if let Some(setting) = configured.filter(|s| keeps_existing_summary_provider(&s.provider)) {
+        info!(
+            "Keeping the configured summary provider {} ({}) instead of builtin-ai",
+            setting.provider, setting.model
+        );
+    } else if let Err(e) = SettingsRepository::save_model_config(
         pool,
         "builtin-ai",
         &model,
@@ -191,8 +199,9 @@ pub async fn complete_onboarding<R: Runtime>(
     ).await {
         error!("Failed to save builtin-ai model config: {}", e);
         return Err(format!("Failed to save builtin-ai model config: {}", e));
+    } else {
+        info!("Saved builtin-ai model config: model={}", model);
     }
-    info!("Saved builtin-ai model config: model={}", model);
 
     // Save transcription model config (parakeet provider) - always parakeet
     if let Err(e) = SettingsRepository::save_transcript_config(
@@ -225,9 +234,24 @@ pub async fn complete_onboarding<R: Runtime>(
     Ok(())
 }
 
+/// True when onboarding must leave the stored summary provider alone: anything
+/// other than the built-in local model was chosen on purpose.
+fn keeps_existing_summary_provider(provider: &str) -> bool {
+    let provider = provider.trim();
+    !provider.is_empty() && !provider.eq_ignore_ascii_case("builtin-ai")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarding_keeps_an_explicit_summary_provider() {
+        assert!(keeps_existing_summary_provider("claude-cli"));
+        assert!(keeps_existing_summary_provider("ollama"));
+        assert!(!keeps_existing_summary_provider("builtin-ai"));
+        assert!(!keeps_existing_summary_provider(" "));
+    }
 
     #[test]
     fn onboarding_status_deserializes_without_selected_summary_model() {
