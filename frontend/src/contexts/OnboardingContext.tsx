@@ -468,6 +468,17 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     }
   };
 
+  /** A summary provider other than the built-in model was chosen before setup
+   *  (e.g. Claude Code CLI); then the local summary model is not downloaded. */
+  const summaryProviderIsExternal = async () => {
+    try {
+      const config = await invoke<{ provider?: string } | null>('api_get_model_config');
+      return !!config?.provider && config.provider !== 'builtin-ai';
+    } catch {
+      return false;
+    }
+  };
+
   const completeOnboarding = async () => {
     try {
       // Set completion flag to prevent race conditions with auto-save
@@ -485,7 +496,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         setSelectedSummaryModel(modelToSave);
       }
 
-      const selectedModelReady = await invoke<boolean>('builtin_ai_is_model_ready', {
+      const external = await summaryProviderIsExternal();
+      const selectedModelReady = external || await invoke<boolean>('builtin_ai_is_model_ready', {
         modelName: modelToSave,
         refresh: true,
       });
@@ -529,7 +541,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       const shouldStartSummary = includeSummary
         && parakeetDownloaded
         && !summaryModelDownloaded
-        && !!summaryModel;
+        && !!summaryModel
+        && !(await summaryProviderIsExternal());
 
       if (!shouldStartParakeet && !shouldStartSummary) {
         if (includeSummary && !summaryModelDownloaded && !summaryModel) {

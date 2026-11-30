@@ -56,6 +56,67 @@ export function DownloadProgressStep() {
   });
 
   const [isCompleting, setIsCompleting] = useState(false);
+  /** Set when summaries use a provider other than the built-in model (e.g. the
+   *  Claude Code CLI chosen before setup): nothing needs downloading then. */
+  const [externalSummary, setExternalSummary] = useState<string | null>(null);
+
+  useEffect(() => {
+    const labels: Record<string, string> = {
+      'claude-cli': 'Claude Code CLI',
+      claude: 'Claude API',
+      openai: 'OpenAI',
+      ollama: 'Ollama',
+      groq: 'Groq',
+      openrouter: 'OpenRouter',
+      'custom-openai': 'Custom OpenAI endpoint',
+    };
+    invoke<{ provider?: string; model?: string } | null>('api_get_model_config')
+      .then((config) => {
+        if (!config?.provider || config.provider === 'builtin-ai') return;
+        const name = labels[config.provider] ?? config.provider;
+        setExternalSummary(config.model ? `${name} (${config.model})` : name);
+        setSummaryState((prev) => ({ ...prev, status: 'completed', progress: 100 }));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  /** Claude Code is installed and signed in on this Mac: summaries can use the
+   *  subscription instead of downloading the local model. */
+  const [claudeCodeReady, setClaudeCodeReady] = useState(false);
+  const [switchingToClaude, setSwitchingToClaude] = useState(false);
+
+  useEffect(() => {
+    invoke<{ installed: boolean; auth?: { loggedIn?: boolean } | null }>('claude_cli_get_status', { path: null })
+      .then((status) => setClaudeCodeReady(!!status?.installed && !!status.auth?.loggedIn))
+      .catch(() => setClaudeCodeReady(false));
+  }, []);
+
+  const switchToClaudeCode = async () => {
+    setSwitchingToClaude(true);
+    try {
+      await invoke('api_save_model_config', {
+        provider: 'claude-cli',
+        model: 'sonnet',
+        whisperModel: 'large-v3',
+        apiKey: null,
+        ollamaEndpoint: null,
+        summaryMaxTokens: null,
+        claudeCliPath: null,
+      });
+      const modelName = selectedSummaryModel || recommendedSummaryModel;
+      if (modelName) {
+        // A local download may already be running; it is no longer needed.
+        await invoke('builtin_ai_cancel_download', { modelName }).catch(() => undefined);
+      }
+      setExternalSummary('Claude Code CLI (sonnet)');
+      setSummaryState((prev) => ({ ...prev, status: 'completed', progress: 100, error: undefined }));
+      toast.success('Summaries will use Claude Code', { description: 'Change the model any time in Settings → Summaries.' });
+    } catch (error) {
+      toast.error('Could not switch to Claude Code', { description: String(error) });
+    } finally {
+      setSwitchingToClaude(false);
+    }
+  };
   const parakeetDownloadStartedRef = useRef(false);
   const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
@@ -300,7 +361,7 @@ export function DownloadProgressStep() {
 
   useEffect(() => {
     const modelForSize = selectedSummaryModel || recommendedSummaryModel;
-    if (!modelForSize) return;
+    if (!modelForSize || externalSummary) return;
 
     setSummaryState((prev) => ({
       ...prev,
@@ -316,10 +377,10 @@ export function DownloadProgressStep() {
         : prev.progress,
       totalMb: prev.totalMb || getSummaryModelSizeMb(modelForSize),
     }));
-  }, [selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded]);
+  }, [selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded, externalSummary]);
 
   const startSummaryDownload = async () => {
-    if (!summaryModelDownloaded && selectedSummaryModel) {
+    if (!summaryModelDownloaded && selectedSummaryModel && !externalSummary) {
       try {
         setSummaryState((prev) => ({
           ...prev,
@@ -464,21 +525,40 @@ export function DownloadProgressStep() {
             '~670 MB'
           )}
 
-          {renderDownloadCard(
-            2,
-            'Summary Engine',
-            selectedSummaryModel || recommendedSummaryModel || 'Selecting recommended model...',
-            <Sparkles className="w-5 h-5 text-af-text-2" />,
-            summaryState,
-            getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
-            'MiB'
+          {externalSummary
+            ? renderDownloadCard(
+                2,
+                'Summary Engine',
+                externalSummary,
+                <Sparkles className="w-5 h-5 text-af-text-2" />,
+                summaryState,
+                'No download needed',
+              )
+            : renderDownloadCard(
+                2,
+                'Summary Engine',
+                selectedSummaryModel || recommendedSummaryModel || 'Selecting recommended model...',
+                <Sparkles className="w-5 h-5 text-af-text-2" />,
+                summaryState,
+                getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
+                'MiB'
+              )}
+          {claudeCodeReady && !externalSummary && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-af-border bg-af-panel-2 p-4">
+              <p className="text-sm text-af-text-2">
+                Claude Code is signed in on this Mac. Use it for summaries instead of downloading the local model.
+              </p>
+              <Button variant="secondary" size="sm" loading={switchingToClaude} onClick={() => void switchToClaudeCode()}>
+                Use Claude Code
+              </Button>
+            </div>
           )}
           <OptionalModelDownloads activeOnly />
         </div>
 
         {/* Info Message - Only show when Parakeet is downloaded */}
         <AnimatePresence>
-          {parakeetDownloaded && !summaryModelDownloaded && (
+          {parakeetDownloaded && !summaryModelDownloaded && !externalSummary && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}

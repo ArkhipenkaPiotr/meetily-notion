@@ -21,13 +21,17 @@ describe('isActionHeading', () => {
       'Follow-ups',
       'To-dos',
       'Action items & owners',
+      'Задачи',
+      'Задачи и следующие шаги',
+      '✅ Следующие шаги',
+      'Поручения (ответственные)',
     ]) {
       assert.ok(isActionHeading(heading), heading);
     }
   });
 
   test('leaves other sections alone', () => {
-    for (const heading of ['Summary', 'Decisions and actions taken last quarter', 'Key Decisions', 'Discussion', 'Risks']) {
+    for (const heading of ['Summary', 'Decisions and actions taken last quarter', 'Key Decisions', 'Discussion', 'Risks', 'Релиз', 'Задачи бизнеса на квартал']) {
       assert.equal(isActionHeading(heading), false, heading);
     }
   });

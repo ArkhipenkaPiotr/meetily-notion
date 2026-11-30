@@ -688,6 +688,12 @@ impl SummaryService {
                             meeting_id
                         );
                         emit_progress("completed", "Summary ready", Some(result_json));
+                        // Notion sync (no-op unless connected and automatic export is on).
+                        crate::notion::export::schedule_auto_export(
+                            app.clone(),
+                            pool.clone(),
+                            meeting_id.clone(),
+                        );
                     }
                 }
             }
