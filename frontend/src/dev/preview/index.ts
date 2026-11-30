@@ -324,7 +324,108 @@ const notificationSettings = {
 
 let storeRid = 1;
 
+// ---- Notion sync (fictional workspace) ---------------------------------
+const notionPreview = {
+  // `?preview=notion-off` shows the disconnected state.
+  connected: () => new URLSearchParams(window.location.search).get('preview') !== 'notion-off',
+  settings: {
+    enabled: true,
+    autoExport: true,
+    meetingNotesTitle: 'Meeting notes',
+    inboxTitle: 'Unsorted meetings',
+    inboxPageId: 'inbox-1',
+    inboxUrl: 'https://www.notion.so/inbox1',
+    inboxParentPageId: null as string | null,
+    confidenceThreshold: 0.6,
+    includeTranscript: true,
+    projects: [
+      { pageId: 'p-orion', name: 'Orion workspace', meetingNotesPageId: 'mn-orion', meetingNotesUrl: 'https://www.notion.so/orion', path: 'Acme workspace', enabled: true, profile: 'Mobile app with a billing SDK integration. Daily stand-up at 16:30 with Ann, Sam and Lee.', taskProjectPageId: 'tp-orion', taskProjectName: 'Orion' },
+      { pageId: 'p-lumen', name: 'Lumenly workspace', meetingNotesPageId: 'mn-lumen', meetingNotesUrl: 'https://www.notion.so/lumen', path: 'Acme workspace', enabled: true, profile: '', taskProjectPageId: null, taskProjectName: null },
+      { pageId: 'p-helix', name: 'Helix workspace', meetingNotesPageId: 'mn-helix', meetingNotesUrl: 'https://www.notion.so/helix', path: null, enabled: false, profile: '', taskProjectPageId: null, taskProjectName: null },
+    ],
+    tasks: { dataSourceId: 'ds-tasks', name: 'Tasks', titleProperty: 'Name', dueProperty: 'Due', projectProperty: 'Project', descriptionProperty: 'Description', projectsDataSourceId: 'ds-projects' },
+    taskLinkPort: 47321,
+    linkSecret: '',
+    workspaceName: 'Preview workspace',
+  },
+  exports: new Map<string, any>(),
+  tasks: new Map<string, any[]>(),
+};
+
+function notionTasksFor(meetingId: string) {
+  if (!notionPreview.tasks.has(meetingId)) {
+    notionPreview.tasks.set(meetingId, [
+      { id: `${meetingId}-t1`, meetingId, position: 0, text: '**Ann**: send the release checklist', ownerLabel: 'Ann', dueText: null, taskPageId: null, taskUrl: null },
+      { id: `${meetingId}-t2`, meetingId, position: 1, text: 'Update the onboarding funnel', ownerLabel: null, dueText: 'Friday', taskPageId: 'x', taskUrl: 'https://www.notion.so/task2' },
+    ]);
+  }
+  return notionPreview.tasks.get(meetingId)!;
+}
+
+function handleNotion(cmd: string, args: Args): unknown {
+  const status = () => ({ settings: notionPreview.settings, tokenPresent: notionPreview.connected(), server: { running: true, port: 47321, error: null } });
+  switch (cmd) {
+    case 'notion_get_status':
+      return status();
+    case 'notion_save_settings':
+      notionPreview.settings = { ...notionPreview.settings, ...args.settings };
+      return status();
+    case 'notion_set_token':
+    case 'notion_test_connection':
+      return { workspaceName: 'Preview workspace', userName: 'Jay', tokenKind: 'person' };
+    case 'notion_clear_token':
+      return null;
+    case 'notion_discover_projects':
+      return notionPreview.settings.projects;
+    case 'notion_list_data_sources':
+      return [{ id: 'ds-tasks', name: 'Tasks' }, { id: 'ds-reading', name: 'Reading list' }];
+    case 'notion_configure_tasks':
+      return notionPreview.settings.tasks;
+    case 'notion_list_task_projects':
+      return [{ id: 'tp-orion', name: 'Orion' }, { id: 'tp-lumen', name: 'Lumen' }, { id: 'tp-k9', name: 'K9' }];
+    case 'notion_search_pages':
+      return [{ id: 'pg-1', name: 'Work' }, { id: 'pg-2', name: 'Inbox' }];
+    case 'notion_build_project_profile':
+      return new Promise((resolve) => setTimeout(() => resolve('Preview profile: product names, people and recurring meetings.'), 600));
+    case 'notion_get_meeting_state':
+      return { export: notionPreview.exports.get(args.meetingId) ?? null, tasks: notionPreview.exports.has(args.meetingId) ? notionTasksFor(args.meetingId) : [] };
+    case 'notion_export_meeting':
+    case 'notion_reclassify_meeting': {
+      const target = args.target as string | null | undefined;
+      const project = notionPreview.settings.projects.find((item) => item.meetingNotesPageId === target) ?? (target === 'inbox' ? null : notionPreview.settings.projects[0]);
+      const record = {
+        meetingId: args.meetingId,
+        pageId: 'page-1',
+        pageUrl: 'https://www.notion.so/meeting1',
+        parentPageId: project?.meetingNotesPageId ?? 'inbox-1',
+        projectName: project?.name ?? null,
+        projectSource: target ? 'user' : project ? 'auto' : 'inbox',
+        confidence: target ? null : 0.86,
+        reason: target ? null : 'The billing SDK and the 16:30 stand-up match the profile.',
+        exportedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      notionPreview.exports.set(args.meetingId, record);
+      return new Promise((resolve) => setTimeout(() => resolve({ ...record, taskCount: 2 }), 700));
+    }
+    case 'notion_create_task': {
+      for (const list of notionPreview.tasks.values()) {
+        const task = list.find((item) => item.id === args.linkId);
+        if (task) {
+          task.taskPageId = 'new';
+          task.taskUrl = 'https://www.notion.so/newtask';
+          return task;
+        }
+      }
+      throw new Error('Unknown task link');
+    }
+    default:
+      return undefined;
+  }
+}
+
 function handle(cmd: string, args: Args): unknown {
+  if (cmd.startsWith('notion_')) return handleNotion(cmd, args);
   const liveResult = handleLiveCommand(cmd, args);
   if (liveResult !== undefined) return liveResult;
   // @tauri-apps/plugin-store: an empty store that accepts writes.
