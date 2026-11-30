@@ -411,8 +411,8 @@ mod tests {
     #[test]
     fn ids_compare_without_dashes_or_case() {
         assert_eq!(
-            normalize_id("31dc9caa-6f0f-8170-8A33-ee242e2fff7b"),
-            "31dc9caa6f0f81708a33ee242e2fff7b"
+            normalize_id("7f3e2a10-9c4b-4d21-8B6e-5a1d0c9e7f42"),
+            "7f3e2a109c4b4d218b6e5a1d0c9e7f42"
         );
         assert_eq!(encode_id("abc-123/../x?y"), "abc-123xy");
     }
