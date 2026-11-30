@@ -448,6 +448,33 @@ fn process_matches_keyword(process_name: &str, keyword: &str) -> bool {
         .any(|token| !token.is_empty() && token.starts_with(keyword))
 }
 
+/// Live check of the CoreAudio query on this Mac. Ignored by default; run with
+/// `cargo test -p meetily --lib meeting_detection::live -- --ignored --nocapture`
+/// while a call app holds the microphone to see it reported.
+#[cfg(all(test, target_os = "macos"))]
+mod live {
+    #[test]
+    #[ignore = "Queries the live CoreAudio process list"]
+    fn lists_audio_processes_and_microphone_holders() {
+        use cidre::core_audio as ca;
+        let processes = ca::System::processes().expect("CoreAudio process list");
+        let mut bundles: Vec<String> = processes
+            .iter()
+            .filter_map(|p| p.bundle_id().ok().map(|id| id.to_string()))
+            .collect();
+        bundles.sort();
+        bundles.dedup();
+        println!("audio processes ({}): {:?}", bundles.len(), bundles);
+        let holders = super::macos_mic_holders();
+        println!("microphone holders now: {:?}", holders);
+        println!(
+            "would prompt: {:?}",
+            super::select_macos_meeting_app(&super::MeetingDetectionSettings::default(), holders)
+        );
+        assert!(!processes.is_empty(), "CoreAudio returned no processes");
+    }
+}
+
 #[cfg(test)]
 mod macos_selection_tests {
     use super::{select_macos_meeting_app, MeetingDetectionSettings};

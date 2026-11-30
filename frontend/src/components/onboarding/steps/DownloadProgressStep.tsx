@@ -56,6 +56,29 @@ export function DownloadProgressStep() {
   });
 
   const [isCompleting, setIsCompleting] = useState(false);
+  /** Set when summaries use a provider other than the built-in model (e.g. the
+   *  Claude Code CLI chosen before setup): nothing needs downloading then. */
+  const [externalSummary, setExternalSummary] = useState<string | null>(null);
+
+  useEffect(() => {
+    const labels: Record<string, string> = {
+      'claude-cli': 'Claude Code CLI',
+      claude: 'Claude API',
+      openai: 'OpenAI',
+      ollama: 'Ollama',
+      groq: 'Groq',
+      openrouter: 'OpenRouter',
+      'custom-openai': 'Custom OpenAI endpoint',
+    };
+    invoke<{ provider?: string; model?: string } | null>('api_get_model_config')
+      .then((config) => {
+        if (!config?.provider || config.provider === 'builtin-ai') return;
+        const name = labels[config.provider] ?? config.provider;
+        setExternalSummary(config.model ? `${name} (${config.model})` : name);
+        setSummaryState((prev) => ({ ...prev, status: 'completed', progress: 100 }));
+      })
+      .catch(() => undefined);
+  }, []);
   const parakeetDownloadStartedRef = useRef(false);
   const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
@@ -300,7 +323,7 @@ export function DownloadProgressStep() {
 
   useEffect(() => {
     const modelForSize = selectedSummaryModel || recommendedSummaryModel;
-    if (!modelForSize) return;
+    if (!modelForSize || externalSummary) return;
 
     setSummaryState((prev) => ({
       ...prev,
@@ -316,10 +339,10 @@ export function DownloadProgressStep() {
         : prev.progress,
       totalMb: prev.totalMb || getSummaryModelSizeMb(modelForSize),
     }));
-  }, [selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded]);
+  }, [selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded, externalSummary]);
 
   const startSummaryDownload = async () => {
-    if (!summaryModelDownloaded && selectedSummaryModel) {
+    if (!summaryModelDownloaded && selectedSummaryModel && !externalSummary) {
       try {
         setSummaryState((prev) => ({
           ...prev,
@@ -464,21 +487,30 @@ export function DownloadProgressStep() {
             '~670 MB'
           )}
 
-          {renderDownloadCard(
-            2,
-            'Summary Engine',
-            selectedSummaryModel || recommendedSummaryModel || 'Selecting recommended model...',
-            <Sparkles className="w-5 h-5 text-af-text-2" />,
-            summaryState,
-            getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
-            'MiB'
-          )}
+          {externalSummary
+            ? renderDownloadCard(
+                2,
+                'Summary Engine',
+                externalSummary,
+                <Sparkles className="w-5 h-5 text-af-text-2" />,
+                summaryState,
+                'No download needed',
+              )
+            : renderDownloadCard(
+                2,
+                'Summary Engine',
+                selectedSummaryModel || recommendedSummaryModel || 'Selecting recommended model...',
+                <Sparkles className="w-5 h-5 text-af-text-2" />,
+                summaryState,
+                getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
+                'MiB'
+              )}
           <OptionalModelDownloads activeOnly />
         </div>
 
         {/* Info Message - Only show when Parakeet is downloaded */}
         <AnimatePresence>
-          {parakeetDownloaded && !summaryModelDownloaded && (
+          {parakeetDownloaded && !summaryModelDownloaded && !externalSummary && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
