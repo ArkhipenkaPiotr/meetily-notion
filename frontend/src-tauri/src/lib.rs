@@ -59,6 +59,7 @@ pub mod groq;
 pub mod openrouter;
 pub mod live_assistant;
 pub mod meeting_detection;
+pub mod notion;
 pub mod minibar;
 pub mod parakeet_engine;
 pub mod paths;
@@ -592,6 +593,9 @@ pub fn run() {
             })
             .expect("Failed to initialize database");
 
+            // Notion sync: serve the "add to tracker" links on exported pages.
+            crate::notion::initialize(&_app.handle());
+
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
             if let Ok(resource_path) = _app.handle().path().resource_dir() {
@@ -809,6 +813,21 @@ pub fn run() {
             meeting_detection::set_meeting_detection_settings,
             meeting_detection::start_meeting_detection,
             meeting_detection::stop_meeting_detection,
+            notion::commands::notion_get_status,
+            notion::commands::notion_save_settings,
+            notion::commands::notion_set_token,
+            notion::commands::notion_clear_token,
+            notion::commands::notion_test_connection,
+            notion::commands::notion_discover_projects,
+            notion::commands::notion_list_data_sources,
+            notion::commands::notion_configure_tasks,
+            notion::commands::notion_list_task_projects,
+            notion::commands::notion_search_pages,
+            notion::commands::notion_build_project_profile,
+            notion::commands::notion_export_meeting,
+            notion::commands::notion_reclassify_meeting,
+            notion::commands::notion_get_meeting_state,
+            notion::commands::notion_create_task,
             diarization::diarization_models_available,
             diarization::diarization_model_directory,
             diarization::diarization_download_size,

@@ -28,7 +28,10 @@ const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const BOLD_HEADING_RE = /^\*\*(.+?)\*\*:?\s*$/;
 const ACTION_HEADING_RE =
   /^(?:key |open |proposed |agreed |the )?(?:action items?|actions|action points?|next steps?|to-?dos?|todo list|follow[- ]?ups?|follow[- ]?up items|tasks|assignments|deliverables|commitments)(?:\s*(?:and|&|\/)\s*(?:owners?|deadlines?|due dates?|next steps?|follow[- ]?ups?))?$/;
-const NONE_RE = /^(?:none|n\/a|no (?:action items?|actions|tasks|follow[- ]?ups?|next steps)\b.*)$/i;
+/** Russian summaries ("Задачи и следующие шаги", "Поручения", …). */
+const RU_ACTION_HEADING_RE =
+  /^(?:задачи|задача|следующие шаги|дальнейшие шаги|действия|поручения|план действий|что сделать|экшн[- ]айтемы)(?:\s+(?:и|&|\/)\s+(?:ответственные|сроки|следующие шаги|договор[её]нности|поручения))?$/;
+const NONE_RE = /^(?:none|n\/a|нет|отсутствуют|задач нет\b.*|no (?:action items?|actions|tasks|follow[- ]?ups?|next steps)\b.*)$/i;
 
 /** Normalises a heading for matching: no numbering, emoji, punctuation, or asides. */
 export function normalizeHeading(raw: string): string {
@@ -44,7 +47,8 @@ export function normalizeHeading(raw: string): string {
 }
 
 export function isActionHeading(raw: string): boolean {
-  return ACTION_HEADING_RE.test(normalizeHeading(raw));
+  const heading = normalizeHeading(raw);
+  return ACTION_HEADING_RE.test(heading) || RU_ACTION_HEADING_RE.test(heading.replace(/ё/g, 'е'));
 }
 
 interface Heading {

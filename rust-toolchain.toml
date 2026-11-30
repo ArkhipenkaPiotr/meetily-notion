@@ -1,0 +1,8 @@
+[toolchain]
+# Matches .github/workflows/build-macos.yml. Newer Cargo releases moved build
+# script OUT_DIRs to build/<pkg>/<hash>/out, which tauri-build 2.6 does not
+# understand: it then treats a package build directory as the sidecar path.
+channel = "1.97.1"
+profile = "minimal"
+components = ["rustfmt"]
+targets = ["aarch64-apple-darwin"]

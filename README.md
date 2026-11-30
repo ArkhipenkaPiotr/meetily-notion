@@ -4,6 +4,13 @@
 
 [Project website](https://tylerbuza.github.io/Meetily-ActuallyFree/) · [Release notes](https://github.com/TylerBuza/Meetily-ActuallyFree/releases) · [Report an issue](https://github.com/TylerBuza/Meetily-ActuallyFree/issues)
 
+> **This fork (meetily-notion)** adds two things on top of Meetily – Actually Free:
+>
+> - **Notion meeting sync.** After a summary is ready, the meeting is written under the right project's **Meeting notes** page in your Notion. Your own summary model (Claude Code CLI, Ollama, an API provider…) picks the project from the meeting's content and a short profile per project; unclear meetings go to an inbox page. Each action item gets an "add to tracker" link that creates a task due that day in the Notion database you choose. The transcript is a sub-page. Set it up in **Settings → Notion** with a personal access token. Details: [docs/NOTION_SYNC.md](docs/NOTION_SYNC.md).
+> - **Accurate call detection on macOS.** Meeting detection checks which apps actually hold the microphone (CoreAudio), so a Zoom or Slack running in the background never prompts, and browser calls (Google Meet and others) are detected. The approach follows [christian97dd/meetily](https://github.com/christian97dd/meetily); the post-call Notion workflow was inspired by [LeoRock-13/meetily](https://github.com/LeoRock-13/meetily).
+>
+> Build from source (below). Rust is pinned to 1.97.1 in `rust-toolchain.toml`: newer Cargo versions change build-script paths in a way `tauri-build` 2.6 does not handle.
+
 ## Download
 
 | Platform | Download | Choose this file |

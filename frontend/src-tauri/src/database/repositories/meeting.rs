@@ -610,6 +610,17 @@ async fn delete_meeting_with_transaction(
         .execute(&mut *transaction)
         .await?;
 
+    // Local Notion sync records only; pages already written to Notion stay.
+    sqlx::query("DELETE FROM notion_task_links WHERE meeting_id = ?")
+        .bind(meeting_id)
+        .execute(&mut *transaction)
+        .await?;
+
+    sqlx::query("DELETE FROM notion_exports WHERE meeting_id = ?")
+        .bind(meeting_id)
+        .execute(&mut *transaction)
+        .await?;
+
     sqlx::query("DELETE FROM meeting_notes WHERE meeting_id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)

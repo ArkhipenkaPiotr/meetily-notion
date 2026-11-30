@@ -6,6 +6,11 @@
 //! UI can offer a one-click "Start recording". Fully local — no network, no
 //! telemetry; just process-name matching via `sysinfo`.
 //!
+//! On macOS the signal is CoreAudio's per-process input state instead: an app
+//! counts only while it actually holds the microphone, so a Slack or Zoom that
+//! merely runs in the background never prompts, and browser calls (Google Meet,
+//! Teams or Zoom on the web) are noticed through the browser's audio process.
+//!
 //! Everything is user-configurable and persisted install-locally in
 //! `meeting_detection.json`: the poll interval, the list of app keywords to
 //! watch, and an "ignored apps" list to suppress false positives.
@@ -42,7 +47,7 @@ impl Default for MeetingDetectionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            interval_secs: 15,
+            interval_secs: if cfg!(target_os = "macos") { 5 } else { 15 },
             meeting_apps: default_meeting_apps(),
             ignored_apps: Vec::new(),
             notify: true,
@@ -157,6 +162,16 @@ fn is_self_process(name: &str) -> bool {
 /// random exe (that produced the nonsense "Meetily meeting detected" toast when
 /// this app itself held the mic).
 fn scan_for_meeting_app(settings: &MeetingDetectionSettings) -> Option<(String, String, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        return select_macos_meeting_app(settings, macos_mic_holders());
+    }
+    #[allow(unreachable_code)]
+    scan_processes_for_meeting_app(settings)
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn scan_processes_for_meeting_app(settings: &MeetingDetectionSettings) -> Option<(String, String, bool)> {
     use sysinfo::System;
 
     let mut sys = System::new();
@@ -306,6 +321,117 @@ fn browser_title_is_meeting(title: &str) -> bool {
         .iter().any(|needle| title.contains(needle))
 }
 
+/// Bundle-id prefixes of call apps whose microphone use means "in a call".
+/// Browsers cover web meetings; Safari captures through the WebKit GPU process.
+/// The CoreAudio approach is adapted from christian97dd/meetily (MIT).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_CALL_APPS: &[(&str, &str)] = &[
+    ("us.zoom.", "Zoom"),
+    ("com.microsoft.teams", "Microsoft Teams"),
+    ("com.tinyspeck.slackmacgap", "Slack"),
+    ("com.hnc.discord", "Discord"),
+    ("com.apple.facetime", "FaceTime"),
+    ("ru.keepcoder.telegram", "Telegram"),
+    ("org.telegram.", "Telegram"),
+    ("com.tdesktop.telegram", "Telegram"),
+    ("net.whatsapp.", "WhatsApp"),
+    ("desktop.whatsapp", "WhatsApp"),
+    ("com.cisco.webex", "Webex"),
+    ("cisco-systems.spark", "Webex"),
+    ("com.skype.", "Skype"),
+    ("com.ringcentral.", "RingCentral"),
+    ("com.google.chrome", "Browser call"),
+    ("com.brave.browser", "Browser call"),
+    ("com.microsoft.edgemac", "Browser call"),
+    ("company.thebrowser.", "Browser call"),
+    ("org.mozilla.firefox", "Browser call"),
+    ("com.apple.safari", "Browser call"),
+    ("com.apple.webkit", "Browser call"),
+    ("com.operasoftware.", "Browser call"),
+    ("com.vivaldi.", "Browser call"),
+    ("ru.yandex.desktop.yandex-browser", "Browser call"),
+];
+
+/// Apps currently capturing microphone input, as (lowercase bundle id,
+/// lowercase process name). This app is excluded.
+#[cfg(target_os = "macos")]
+fn macos_mic_holders() -> Vec<(String, String)> {
+    use cidre::core_audio as ca;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let own_pid = std::process::id() as i32;
+    let processes = match ca::System::processes() {
+        Ok(processes) => processes,
+        Err(error) => {
+            log::warn!("Meeting detection: could not list CoreAudio processes: {:?}", error);
+            return Vec::new();
+        }
+    };
+    let holders: Vec<(i32, String)> = processes
+        .into_iter()
+        .filter(|process| process.is_running_input().unwrap_or(false))
+        .filter_map(|process| {
+            let pid = process.pid().ok()?;
+            if pid == own_pid {
+                return None;
+            }
+            let bundle = process.bundle_id().ok().map(|id| id.to_string()).unwrap_or_default();
+            Some((pid, bundle.to_lowercase()))
+        })
+        .collect();
+    if holders.is_empty() {
+        return Vec::new();
+    }
+    let mut system = System::new();
+    let pids: Vec<Pid> = holders.iter().map(|(pid, _)| Pid::from_u32(*pid as u32)).collect();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::new());
+    holders
+        .into_iter()
+        .map(|(pid, bundle)| {
+            let name = system
+                .process(Pid::from_u32(pid as u32))
+                .map(|process| process.name().to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            (bundle, name)
+        })
+        .collect()
+}
+
+/// Picks the call app among the microphone holders. Known call apps and
+/// browsers match by bundle id; the user's keyword list matches the bundle id
+/// or process name. Ignored keywords win over both.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn select_macos_meeting_app(
+    settings: &MeetingDetectionSettings,
+    holders: Vec<(String, String)>,
+) -> Option<(String, String, bool)> {
+    let ignored: Vec<String> = settings
+        .ignored_apps
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    for (bundle, name) in holders {
+        if bundle.starts_with("com.meetily") || is_self_process(&name) {
+            continue;
+        }
+        if ignored.iter().any(|ig| bundle.contains(ig) || name.contains(ig)) {
+            continue;
+        }
+        let label = if name.is_empty() { bundle.clone() } else { name.clone() };
+        if let Some((_, friendly)) = MACOS_CALL_APPS.iter().find(|(prefix, _)| bundle.starts_with(prefix)) {
+            return Some((friendly.to_string(), label, true));
+        }
+        for keyword in &settings.meeting_apps {
+            let kw = keyword.trim().to_lowercase();
+            if !kw.is_empty() && (process_matches_keyword(&name, &kw) || process_matches_keyword(&bundle, &kw)) {
+                return Some((friendly_name(&kw), label, true));
+            }
+        }
+    }
+    None
+}
+
 /// Does a process name match a meeting-app keyword?
 ///
 /// We deliberately do NOT use a raw substring test. Naive `contains("teams")`
@@ -320,6 +446,38 @@ fn process_matches_keyword(process_name: &str, keyword: &str) -> bool {
     process_name
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|token| !token.is_empty() && token.starts_with(keyword))
+}
+
+#[cfg(test)]
+mod macos_selection_tests {
+    use super::{select_macos_meeting_app, MeetingDetectionSettings};
+
+    fn holder(bundle: &str, name: &str) -> (String, String) {
+        (bundle.to_lowercase(), name.to_lowercase())
+    }
+
+    #[test]
+    fn call_apps_and_browsers_count_only_while_holding_the_mic() {
+        let settings = MeetingDetectionSettings::default();
+        assert_eq!(select_macos_meeting_app(&settings, vec![]), None);
+        let zoom = select_macos_meeting_app(&settings, vec![holder("us.zoom.xos", "zoom.us")]).unwrap();
+        assert_eq!((zoom.0.as_str(), zoom.2), ("Zoom", true));
+        let chrome = select_macos_meeting_app(&settings, vec![holder("com.google.Chrome.helper", "Google Chrome Helper")]).unwrap();
+        assert_eq!(chrome.0, "Browser call");
+        let tg = select_macos_meeting_app(&settings, vec![holder("ru.keepcoder.Telegram", "Telegram")]).unwrap();
+        assert_eq!(tg.0, "Telegram");
+    }
+
+    #[test]
+    fn unrelated_holders_self_and_ignored_apps_do_not_count() {
+        let mut settings = MeetingDetectionSettings::default();
+        assert_eq!(select_macos_meeting_app(&settings, vec![holder("com.apple.VoiceMemos", "VoiceMemos")]), None);
+        assert_eq!(select_macos_meeting_app(&settings, vec![holder("com.meetily.ai", "meetily")]), None);
+        settings.ignored_apps = vec!["telegram".into()];
+        assert_eq!(select_macos_meeting_app(&settings, vec![holder("ru.keepcoder.Telegram", "Telegram")]), None);
+        settings.meeting_apps.push("voicememos".into());
+        assert!(select_macos_meeting_app(&settings, vec![holder("com.apple.VoiceMemos", "VoiceMemos")]).is_some());
+    }
 }
 
 #[cfg(test)]
@@ -398,6 +556,7 @@ fn start_monitor<R: Runtime>(app: &AppHandle<R>) {
         // so we prompt once per meeting rather than every tick.
         let mut alerted: Option<(String, String, bool)> = None;
         let mut missing_since: Option<std::time::Instant> = None;
+        let mut pending: Option<(String, String, bool)> = None;
 
         // Give the loop a moment before the first heavy scan.
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -422,6 +581,15 @@ fn start_monitor<R: Runtime>(app: &AppHandle<R>) {
             let scan = match (alerted.as_ref(), scan) {
                 (Some((_, process, true)), Some((_, candidate, false))) if process == &candidate => None,
                 (_, other) => other,
+            };
+            // macOS: a microphone holder must persist across two scans before it
+            // counts, so a short voice message or dictation never prompts.
+            let scan = if cfg!(target_os = "macos") && alerted.is_none() {
+                let confirmed = scan.is_some() && scan == pending;
+                pending = scan.clone();
+                if confirmed { scan } else { None }
+            } else {
+                scan
             };
             match scan {
                 Some((friendly, process, active_media)) => {

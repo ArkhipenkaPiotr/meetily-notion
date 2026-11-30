@@ -39,6 +39,7 @@ import { EditableTitle } from '@/components/ui/editable-title';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { GroupPicker } from '@/components/groups/GroupBits';
 import { RetranscribeDialog } from '@/components/MeetingDetails/RetranscribeDialog';
+import { NotionMeetingMenu } from '@/components/meeting/NotionMeetingMenu';
 import { useConfig } from '@/contexts/ConfigContext';
 import { formatDuration, parseDate } from '@/lib/dates';
 import { timeRange } from '@/lib/meeting-titles';
@@ -178,6 +179,7 @@ export function MeetingHeader({
               <Spinner size={13} /> Identifying…
             </span>
           )}
+          <NotionMeetingMenu meetingId={meetingId} hasSummary={hasSummary} />
           <Button variant="secondary" size="sm" onClick={onExport}>
             <Download />
             Export
